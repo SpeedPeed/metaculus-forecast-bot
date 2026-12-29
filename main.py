@@ -280,7 +280,7 @@ async def beantworte(bot: ForecastBot, fragen: list[MetaculusQuestion]) -> list:
 
 if __name__ == "__main__":
     logging.basicConfig(
-        level=logging.INFO,
+        level=logging.WARNING,  # die Logs sind öffentlich und sollen keine Prognosen zeigen
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     )
     parser = argparse.ArgumentParser()

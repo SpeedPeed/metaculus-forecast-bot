@@ -11,6 +11,8 @@ from unittest.mock import Mock, patch
 import agent
 import deckel
 import kurve
+from forecasting_tools import MetaculusClient
+from forecasting_tools.helpers import metaculus_client
 import main
 import prognose
 import recherche
@@ -97,6 +99,28 @@ class BotTest(unittest.TestCase):
                     patch.object(agent.AgentLlm, "sammle", new=lambda *_: asyncio.sleep(0, [])):
                 self.lauf(bot_mit(JA), [BINAER])
             self.assertEqual(runden, erwartet)
+
+    def test_senden_prognose_und_privater_kommentar(self):
+        """Regeln von Metaculus: genau eine Prognose und ein privater Kommentar je Frage. Hier geht nichts ins Netz."""
+        stufen = json.dumps({"p_below": 0, "p_above": 0.02, "percentiles": {f"{s:g}": 20 + s / 2 for s in kurve.STUFEN}})
+        for frage, antwort in ((BINAER, JA), (WAHL, '{"probabilities": {"a": 0.7, "B b": 0.3}}'), (ZAHL, stufen),
+                               (STUECK, '{"values": {"0": 0.5, "1": 0.3, "2": 0.1}, "p_above": 0.1}')):
+            (bericht,) = self.lauf(bot_mit(antwort), [frage.model_copy(update={"id_of_post": 1, "id_of_question": 2})])
+            gesendet = []
+
+            def post(url, json=None, **_):
+                gesendet.append((url, json))
+                return Mock(ok=True, status_code=200, json=lambda: {})
+
+            client = MetaculusClient(token="test", sleep_seconds_between_requests=0, sleep_jitter_seconds=0)
+            with patch.object(metaculus_client.requests, "post", post):
+                asyncio.run(bericht.publish_report_to_metaculus(client))
+            self.assertEqual([url.split("/api/")[1] for url, _ in gesendet], ["questions/forecast/", "comments/create/"])
+            (prognose_,), kommentar = gesendet[0][1], gesendet[1][1]
+            self.assertTrue(kommentar["is_private"])
+            self.assertIn("Forecaster 1", kommentar["text"])
+            if frage is ZAHL or frage is STUECK:
+                self.assertEqual(prognose_["continuous_cdf"], [p.percentile for p in bericht.prediction.get_cdf()])
 
     def test_falsches_format_wird_umgeschrieben(self):
         (bericht,) = self.lauf(bot_mit("Ich sage 37 Prozent.", JA), [BINAER])
