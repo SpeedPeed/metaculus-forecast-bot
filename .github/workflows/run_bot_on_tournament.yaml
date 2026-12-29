@@ -1,0 +1,74 @@
+name: Bot
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Nur als Reserve: GitHub startet nur einen kleinen Teil dieser Zeiten (am 29.12.2026 waren es 3 von 24).
+    - cron: "7,37 * * * *"
+
+# Höchstens ein Lauf und einer in Wartestellung. So gibt es immer nur eine Kette.
+concurrency:
+  group: kette
+  cancel-in-progress: false
+
+permissions:
+  contents: write # kosten.jsonl speichern
+
+jobs:
+  forecast_job:
+    # Eingeschaltet erst mit der Repo-Variable BOT_AN=true. Bis dahin kostet der Zeitplan keine Minuten.
+    if: vars.BOT_AN == 'true'
+    concurrency: # nie gleichzeitig mit dem echten Test, sonst zählt der Kostendeckel falsch
+      group: bot
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Offene Fragen zählen
+        id: vorher
+        run: python3 offen.py
+      - uses: astral-sh/setup-uv@v10.3.0
+        if: steps.vorher.outputs.offen != '0'
+        with:
+          version: "0.13.1"
+          python-version: "3.11"
+          enable-cache: true
+      - run: docker build -q -t rechner rechner
+        if: steps.vorher.outputs.offen != '0'
+      - name: Bot
+        if: steps.vorher.outputs.offen != '0'
+        run: uv run --locked python main.py
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          BUDGET_USD: ${{ vars.BUDGET_USD }}
+          MODELL: ${{ vars.MODELL }}
+          OFFENE_FRAGEN: ${{ steps.vorher.outputs.offen }}
+      - name: Kosten speichern
+        if: always()
+        run: |
+          [ -n "$(git status --porcelain kosten.jsonl)" ] || exit 0
+          git config user.name "metaculus-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add kosten.jsonl
+          git commit -m "Kosten"
+          git pull --rebase --quiet
+          git push
+
+  # Startet 30 Minuten später den nächsten Lauf. Die Wartezeit steht in der Umgebung "wecker" (Wait timer) und ist gratis.
+  # GitHub bietet den Wait timer im Gratis-Konto nur für öffentliche Repos.
+  wecker:
+    needs: forecast_job
+    if: always() && vars.BOT_AN == 'true' && github.event.repository.private == false
+    environment: wecker
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run run_bot_on_tournament.yaml --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}

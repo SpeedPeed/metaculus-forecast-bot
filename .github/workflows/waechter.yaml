@@ -1,0 +1,25 @@
+name: Wächter
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 5,17 * * *"
+
+permissions:
+  actions: read
+
+jobs:
+  waechter:
+    if: vars.BOT_AN == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      # Schlägt fehl, wenn der Bot 6 Stunden lang keinen erfolgreichen Lauf hatte. Dann schickt GitHub eine Mail.
+      - name: Letzter erfolgreicher Lauf
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          letzter=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow run_bot_on_tournament.yaml --status success --limit 1 --json createdAt --jq '.[0].createdAt // "1970-01-01T00:00:00Z"')
+          alter=$(( ( $(date +%s) - $(date -d "$letzter" +%s) ) / 3600 ))
+          echo "Letzter erfolgreicher Lauf: $letzter, vor $alter Stunden"
+          [ "$alter" -lt 6 ] || { echo "::error::Der Bot schweigt seit $alter Stunden"; exit 1; }

@@ -1,0 +1,58 @@
+name: Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      echt:
+        description: "Echte Prognosen in der Bot Testing Area (sendet an Metaculus)"
+        type: boolean
+        default: false
+  push:
+    paths: ["**.py", "uv.lock", ".github/workflows/test_bot.yaml"]
+
+concurrency:
+  group: bot
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+          python-version: "3.11"
+          enable-cache: true
+      - name: Metaculus-Token prüfen
+        run: '[ -z "$METACULUS_TOKEN" ] || python3 pruefe_token.py' # ohne Secret laufen nur die Offline-Tests
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+      - run: docker build -q -t rechner rechner & uv sync --locked && wait $!
+      - name: Offline-Tests
+        run: uv run python -m unittest
+      - name: Offene Fragen zählen
+        run: python3 offen.py
+      - name: Echter Test in der Bot Testing Area
+        if: inputs.echt
+        run: uv run python main.py --mode test_questions
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          BUDGET_USD: ${{ vars.BUDGET_USD }}
+          MODELL: ${{ vars.MODELL }}
+      - name: Kosten speichern
+        if: always() && inputs.echt
+        run: |
+          [ -n "$(git status --porcelain kosten.jsonl)" ] || exit 0
+          git config user.name "metaculus-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add kosten.jsonl
+          git commit -m "Kosten"
+          git pull --rebase --quiet
+          git push

@@ -1,0 +1,42 @@
+name: Messen
+
+# Trockenläufe zum Verbessern. Der Bot bekommt hier keinen Metaculus-Token, also kann er nichts senden.
+on:
+  workflow_dispatch:
+    inputs:
+      befehl:
+        description: "Python-Datei mit Optionen"
+        default: "messen.py"
+
+permissions:
+  contents: read
+
+jobs:
+  messen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+          python-version: "3.11"
+          enable-cache: true
+      - run: docker build -q -t rechner rechner & uv sync --locked && wait $!
+      - name: Geschlossene Fragen lesen
+        if: startsWith(inputs.befehl, 'trocken.py')
+        run: python3 trocken.py --hole minibench
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+      - run: uv run python $BEFEHL
+        env:
+          BEFEHL: ${{ inputs.befehl }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lauf
+          path: benchmarks/trocken
+          if-no-files-found: ignore
